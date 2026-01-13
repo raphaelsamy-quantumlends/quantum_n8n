@@ -1,0 +1,239 @@
+{
+  "name": "Generate Zip File for Loan Sales (Ported from Retool)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generate-loan-zip",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "generate-loan-zip"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://quantumlends.com/svc/ops/dev/api/v1.0/query",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"limit\": 1000,\n  \"offset\": 0,\n  \"query\": \"SELECT F.ext_ref_owner_id AS app_id, F.id AS file_id, F.item_name AS file_name, F.file_path AS zip_path FROM quantum_docs.file_system AS F WHERE F.ext_ref_owner_id IN ('{{ $json.body.application_ids.join(\"','\") }}') AND F.item_type IN (3020, 3000, 2700, 2720) AND F.is_directory = 0 GROUP BY F.ext_ref_owner_id, F.id, F.file_path\"\n}",
+        "options": {}
+      },
+      "id": "get-files-metadata",
+      "name": "Get Files To Download",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        0
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "UAuv273HetVGnPUd",
+          "name": "QuantumServicesBearer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://quantumlends.com/svc/documents/api/v2.0/file/{{ $json.file_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "download-files",
+      "name": "Download Files",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "UAuv273HetVGnPUd",
+          "name": "QuantumServicesBearer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Get the loan_name from the webhook trigger\nconst loanName = $('Webhook Trigger').first().json.body.loan_name;\nconst appId = $json.app_id;\nconst fileName = $json.file_name;\n\n// Set the binary file name to include folder structure\nconst binaryKey = Object.keys($binary)[0];\nif (binaryKey && $binary[binaryKey]) {\n  $binary[binaryKey].fileName = `Loan_Sale_Files_${loanName}/${appId}/${fileName}`;\n}\n\nreturn $input.item;"
+      },
+      "id": "set-file-paths",
+      "name": "Set File Paths for Zip",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "compress",
+        "fileName": "={{ 'Loan_Sale_Files_' + $('Webhook Trigger').first().json.body.loan_name + '.zip' }}"
+      },
+      "id": "compress-to-zip",
+      "name": "Create Zip File",
+      "type": "n8n-nodes-base.compression",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "upload",
+        "bucketName": "retoolloansale",
+        "fileName": "={{ $binary.data.fileName }}",
+        "additionalFields": {}
+      },
+      "id": "upload-to-s3",
+      "name": "Upload to S3",
+      "type": "n8n-nodes-base.awsS3",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "credentials": {
+        "aws": {
+          "id": "n6l3XoDWPQbIcSph",
+          "name": "AWS (IAM) account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "loan_sales"
+        },
+        "text": "=Your zip file *{{ $('Create Zip File').first().binary.data.fileName }}* is ready for download.",
+        "otherOptions": {}
+      },
+      "id": "send-slack-notification",
+      "name": "Send Slack Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        1344,
+        0
+      ],
+      "webhookId": "649b171b-a39c-4155-9d7c-abbd5c409376",
+      "credentials": {
+        "slackApi": {
+          "id": "Mrnoxm5QgnQONsuV",
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Files To Download",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Files To Download": {
+      "main": [
+        [
+          {
+            "node": "Download Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Files": {
+      "main": [
+        [
+          {
+            "node": "Set File Paths for Zip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set File Paths for Zip": {
+      "main": [
+        [
+          {
+            "node": "Create Zip File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Zip File": {
+      "main": [
+        [
+          {
+            "node": "Upload to S3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to S3": {
+      "main": [
+        [
+          {
+            "node": "Send Slack Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Los_Angeles",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "8ab61097-a601-4a86-8341-4d6379a80e04",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "5e2f234f0caca89826715dac2fca1a692afda3f0b8deeaa162c8c230a2f3f634"
+  },
+  "id": "RzWWEuMTZirLaWWl",
+  "tags": []
+}
